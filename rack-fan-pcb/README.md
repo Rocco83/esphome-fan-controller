@@ -301,6 +301,9 @@ Result:
 | R11–R16 | 100 kΩ (pull-down) | same |
 | R21–R26 | 10 kΩ (tach pull-up) | same |
 | R31, R32 | 4.7 kΩ (1-Wire pull-ups, bus A/B) | same |
+| R41–R46 | 22 kΩ (tach series, v2) | same |
+| R47, R48 | 220 Ω (1-Wire series, v2) | same |
+| R61–R66 | 100 kΩ (tach pull-up on the GPIO side, v2) | same |
 | J2–J4 | UART, RESET, BOOT: 1 × 3 pin headers | `Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical` |
 | J21–J28 | TEMP1, 3, 5, 7, 2, 4, 6, 8 (odd bus A, even bus B), JST XH 3-pin (B3B-XH-A) | `Connector_JST:JST_XH_B3B-XH-A_1x03_P2.50mm_Vertical` |
 | H1–H4 | M3 mounting holes, not connected (board-only) | `MountingHole:MountingHole_3.2mm_M3` |
@@ -365,7 +368,7 @@ Workarounds the board relies on:
 **What happened (2026-11):** two WT32-ETH01 modules died **on the same board** (power LED on, no Ethernet, ESP32 hot); the first while the board was only partly assembled. The second one died while a connector was being inserted with the board powered; the fans went to 100% at that moment (fail-safe of a dead ESP32). The board's nets are correct. Most likely cause: +24 V (fan header pin 2) touching TACH (pin 3), which goes **straight to a GPIO**: the 10 kΩ is a pull-up to 3.3 V, not a series resistor. An ESD discharge while touching the board is the other candidate. Until v2: never touch the board or plug connectors while it is powered. Board checked with no module fitted, 6 fans connected and powered: 3.3 V net floating (0.1–0.3 V, no source on the board), TACH 0 V, 20 kΩ between TACH nets (2 × 10 kΩ pull-ups) as expected, 24 V–5 V > 100 kΩ. The 3.5–4 V first read as "TACH" was the PWM line: the fan pulls its PWM input up internally, and that line only reaches the 2N3904 collector, not the ESP32. So the board puts no dangerous voltage on the module; the cause was a transient while handling the live board.
 
 **v2 changes:**
-- **TACH (×6), in the schematic:** 10 kΩ pull-up on the connector side (net `TACHn`), **22 kΩ series resistor R41–R46** to the GPIO (net `TACHn_IO`). With 24 V on TACH, under 1 mA reaches the pin. Optional, not drawn: clamp diode (1N4148) to 3.3 V. J2's RX stays on the GPIO side (`TACH1_IO`), so serial flashing doesn't go through the 22 kΩ.
+- **TACH (×6), in the schematic:** 10 kΩ pull-up on the connector side (net `TACHn`), **22 kΩ series resistor R41–R46** to the GPIO (net `TACHn_IO`). With 24 V on TACH, under 1 mA reaches the pin. Optional, not drawn: clamp diode (1N4148) to 3.3 V. **100 kΩ pull-up R61–R66** from each `TACHn_IO` to 3.3 V, on the GPIO side of the 22 kΩ: GPIO34–39 (TACH2, 3, 6) have no internal pull-up, so an open 22 kΩ, solder joint or wire left the pin floating, and it counted 50 Hz mains hum as a steady ~1500 RPM (seen on the v1 test harness, 2026-11-24): a stopped fan would never raise the stall alarm. With R61–R66 an open line reads 0 RPM. The firmware no longer uses the internal pull-up on any tach: with the 22 kΩ in series, the ~45 kΩ internal one only lets the pin go down to ~1.1 V, above the 0.8 V guaranteed low; with 100 kΩ the low is ~0.6 V. J2's RX stays on the GPIO side (`TACH1_IO`), so serial flashing doesn't go through the 22 kΩ.
 - **1-Wire DQ (×2), in the schematic:** **220 Ω series resistor R47 (bus A), R48 (bus B)** between the bus (`ONEWIRE_A/B`, with its pull-up) and the GPIO (`ONEWIRE_A/B_IO`), against ESD from the long probe cables.
 - **PCB:** run *Update PCB from Schematic* (F8): it adds R41–R48, TH1, JP1 and D2 (unplaced), moves D1's anode to `VIN_NTC`, and moves U1's TACH/1-Wire pads and J2 pin 2 to the `_IO` nets. The existing tracks from those U1 pads then need rerouting through the new resistors.
 - **5 V rail:** 5.6 V zener / TVS.

@@ -458,6 +458,7 @@ Status: **have** = on hand, **buy** = to order, **check** = verify whether you a
 | 2 | R31, R32 | 4.7 kΩ | 1-Wire pull-ups, one per bus (2.2 kΩ for long cables) | buy |
 | 6 | R41–R46 | 22 kΩ (board v2) | TACH series resistors: protect the GPIOs if +24 V touches a tach line | buy |
 | 2 | R47, R48 | 220 Ω (board v2) | 1-Wire series resistors (ESD from the probe cables) | buy |
+| 6 | R61–R66 | 100 kΩ (board v2) | TACH pull-ups on the GPIO side: an open tach line reads 0 RPM (stall alarm) instead of floating | buy |
 | 1 | TH1 | NTC 5 Ω, ≥ 2 A, disc 9 mm, 5 mm pitch (e.g. 5D-9) (board v2) | Inrush limiter: no spark when plugging the jack into a live supply. Optional: with JP1 closed it is bypassed | buy |
 | 1 | JP1 | 1 × 3 pin header + jumper cap (board v2) | Bypass for TH1 (pin 3 = parking) | buy |
 | 1 | D2 | P6KE30CA, bidirectional TVS, DO-15 (board v2) | Clamps overshoot on the 24 V input | buy |
