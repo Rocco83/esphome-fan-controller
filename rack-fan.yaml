@@ -35,17 +35,23 @@ substitutions:
   addr_temp7_inlet: "0xf9000000da46e828"         # 2 m (bottom centre, 2 m is plenty)
   addr_temp8_other_room: "0x750b257509916728"    # 5 m
 
-  # Per-probe calibration, °C added to the reading. DS18B20 are ±0.5 °C, so
-  # two probes can disagree by up to 1 °C, which matters for the deltas.
-  # Measure with all probes bundled together, then set offsets so they agree.
-  offset_temp1_rear_high: "0.0"
-  offset_temp2_rear_mid: "0.0"
-  offset_temp3_rear_low: "0.0"
-  offset_temp4_front_high: "0.0"
-  offset_temp5_front_low: "0.0"
-  offset_temp6_outlet: "0.0"
-  offset_temp7_inlet: "0.0"
-  offset_temp8_other_room: "0.0"
+  # Per-probe calibration, keyed by the probe's address, not by the TEMP
+  # connector: the offset follows the probe if it is moved to another TEMP.
+  # °C added to the raw reading. Ice-point calibration 2026-11-22 (crushed
+  # ice packed to the bottom, probes in the middle of it); checked afterwards
+  # at 13.6, 19.4 and 21 °C, all probes within 0.2-0.45 °C. The 2 m probes
+  # (AliExpress) read ~3.5 °C low; the 5 m ones (Amazon) are within 0.2 °C.
+  # A TEMP whose address is not listed here is used uncalibrated and turns
+  # on "Probe Uncalibrated": calibrate a new probe before relying on it.
+  probe_calibration: >-
+    {0x02000000d5569f28ULL, 3.50f},
+    {0x92000000d77ed028ULL, 3.81f},
+    {0x10000000d5669628ULL, 3.70f},
+    {0xb90b2574b8f42d28ULL, 0.12f},
+    {0x7a000000d7a63828ULL, 3.21f},
+    {0x120b257459e14d28ULL, -0.19f},
+    {0xf9000000da46e828ULL, 3.56f},
+    {0x750b257509916728ULL, 0.05f}
 
 esphome:
   name: rack-fan
@@ -156,12 +162,15 @@ packages:
   fan4: !include  # pin 15 / pin 20
     file: rack-fan-channel.yaml
     vars: { n: "4", pwm_pin: GPIO2, pwm_strapping: "true", tach_pin: GPIO15, tach_pullup: "true", tach_strapping: "true" }
+  # PCB v1 (the board in use): FAN5 PWM on GPIO32, FAN6 PWM on GPIO33 (checked
+  # 2026-11-20: with them swapped, slider 5 spun the fan on FAN6). The PCB v2
+  # schematic swaps PWM5/PWM6 on U1 pins 5/6: swap the two pwm_pin for v2.
   fan5: !include  # pin 5 / pin 19
     file: rack-fan-channel.yaml
-    vars: { n: "5", pwm_pin: GPIO33, pwm_strapping: "false", tach_pin: GPIO14, tach_pullup: "true", tach_strapping: "false" }
+    vars: { n: "5", pwm_pin: GPIO32, pwm_strapping: "false", tach_pin: GPIO14, tach_pullup: "true", tach_strapping: "false" }
   fan6: !include  # pin 6 / pin 17
     file: rack-fan-channel.yaml
-    vars: { n: "6", pwm_pin: GPIO32, pwm_strapping: "false", tach_pin: GPIO35, tach_pullup: "false", tach_strapping: "false" }
+    vars: { n: "6", pwm_pin: GPIO33, pwm_strapping: "false", tach_pin: GPIO35, tach_pullup: "false", tach_strapping: "false" }
 
 
 #########################
@@ -234,10 +243,18 @@ script:
               rep += std::string(buf) + "=" + who.substr(0, who.find(' ')) +
                      (who.find("WRONG") != std::string::npos ? "!wrong bus" : "") + "; ";
             }
-            std::string notset, missing;
+            static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+            std::string notset, missing, uncal;
             for (const auto &p : assigned) {
               if (p.bus_b != is_b) continue;
               std::string tag = std::string(p.name).substr(0, 5);
+              bool calibrated = false;
+              for (const auto &c : cal) calibrated |= (c.first == p.addr);
+              if (p.addr != 0 && !calibrated) {
+                ESP_LOGW("probe_scan", "  %s: 0x%016llx has no calibration offset", p.name,
+                         (unsigned long long) p.addr);
+                uncal += tag + " ";
+              }
               if (p.addr == 0) {
                 ESP_LOGI("probe_scan", "  %s: no address set", p.name);
                 notset += tag + " ";
@@ -253,6 +270,7 @@ script:
             }
             if (found.empty()) rep = "no probes found; ";
             if (!missing.empty()) rep += "MISSING: " + missing + "; ";
+            if (!uncal.empty()) rep += "uncal: " + uncal + "; ";
             if (!notset.empty()) rep += "not set: " + notset;
             if (rep.size() > 250) rep = rep.substr(0, 247) + "...";
             out->publish_state(rep);
@@ -732,6 +750,26 @@ binary_sensor:
       return false;
     filters:
       - delayed_on: 30s
+  # A TEMP with an address that has no entry in probe_calibration (new or
+  # replaced probe): its reading is raw and may be off by several °C.
+  # "Scan 1-Wire probes" names it in the bus scan text ("uncal: TEMPn").
+  - platform: template
+    name: "${friendly_name} Probe Uncalibrated"
+    device_class: problem
+    entity_category: diagnostic
+    lambda: |-
+      static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+      const uint64_t addrs[] = {${addr_temp1_rear_high}, ${addr_temp2_rear_mid},
+                                ${addr_temp3_rear_low}, ${addr_temp4_front_high},
+                                ${addr_temp5_front_low}, ${addr_temp6_outlet},
+                                ${addr_temp7_inlet}, ${addr_temp8_other_room}};
+      for (auto a : addrs) {
+        if (a == 0) continue;
+        bool found = false;
+        for (const auto &c : cal) found |= (c.first == a);
+        if (!found) return true;
+      }
+      return false;
   - platform: template
     name: "${friendly_name} Emergency"
     device_class: problem
@@ -781,8 +819,14 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp1_rear_high}) == 0 ? NAN : x;'
-      - offset: ${offset_temp1_rear_high}
+      # Then the calibration offset of this probe's address (probe_calibration).
+      - lambda: |-
+          const uint64_t addr = ${addr_temp1_rear_high};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: &ema
           alpha: 0.1
           send_every: 1
@@ -798,8 +842,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp2_rear_mid}) == 0 ? NAN : x;'
-      - offset: ${offset_temp2_rear_mid}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp2_rear_mid};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -813,8 +862,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp3_rear_low}) == 0 ? NAN : x;'
-      - offset: ${offset_temp3_rear_low}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp3_rear_low};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -828,8 +882,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp4_front_high}) == 0 ? NAN : x;'
-      - offset: ${offset_temp4_front_high}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp4_front_high};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -843,8 +902,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp5_front_low}) == 0 ? NAN : x;'
-      - offset: ${offset_temp5_front_low}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp5_front_low};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -858,8 +922,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp6_outlet}) == 0 ? NAN : x;'
-      - offset: ${offset_temp6_outlet}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp6_outlet};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -873,8 +942,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp7_inlet}) == 0 ? NAN : x;'
-      - offset: ${offset_temp7_inlet}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp7_inlet};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   - platform: dallas_temp
@@ -888,8 +962,13 @@ sensor:
       # address still 0 = probe not assigned yet: report nothing. Without this, a
       # 0 address auto-selects the only probe on the bus and every unassigned
       # TEMP would show that probe's value, hiding the 100% emergency.
-      - lambda: 'return ((uint64_t) ${addr_temp8_other_room}) == 0 ? NAN : x;'
-      - offset: ${offset_temp8_other_room}
+      - lambda: |-
+          const uint64_t addr = ${addr_temp8_other_room};
+          if (addr == 0) return NAN;
+          static const std::pair<uint64_t, float> cal[] = {${probe_calibration}};
+          for (const auto &c : cal)
+            if (c.first == addr) return x + c.second;
+          return x;  // not calibrated: see "Probe Uncalibrated"
       - exponential_moving_average: *ema
 
   ########################################################

@@ -200,10 +200,11 @@ A probe that drops out reads as unavailable in Home Assistant, and the binary se
   To tell probes apart, plug them in one at a time, or warm one in your hand and watch which reading moves. **Until its address is set, a TEMP reads nothing.** Without readings for the hot zone, the fans run at 100%.
 
   This is enforced in the firmware: on its own, an address of `0` makes ESPHome auto-select the only probe on the bus. With one probe connected, every unassigned TEMP would then show that probe's value, and the emergency would never trigger.
-- **Calibration:** the DS18B20 is ±0.5 °C, so two probes can disagree by up to 1 °C. That is significant against the 1.5 / 4 °C outlet − inlet thresholds.
-  - Bundle all probes together for an hour.
-  - Note how far each one is from the average.
-  - Set the matching `offset_tempN_…` substitutions so they agree.
+- **Calibration:** the DS18B20 is ±0.5 °C, and clones can be much worse: the 2 m probes bought on AliExpress read about 3.5 °C low. That is significant against the 1.5 / 4 °C outlet − inlet thresholds.
+  - Offsets live in the `probe_calibration` substitution, **keyed by probe address**, so an offset follows its probe to whichever TEMP connector it is plugged into.
+  - A TEMP whose address has no entry reads raw and turns on **Probe Uncalibrated**; the bus scan text names it (`uncal: TEMPn`).
+  - Method (2026-11-22): an ice point. Fill an insulated cup with crushed ice packed down to the bottom, add cold water only to fill the gaps, push the bundled probes into the middle of the ice, stir and wait until the readings stop moving (the firmware smoothing adds about a minute of lag). The bath is then at 0.0 °C, so each probe's offset is minus its reading. Ice floating on water does not work: water at the bottom stratifies towards 4 °C.
+  - Check afterwards with all probes bundled in air: they should agree within about 0.5 °C.
 
 ## Control logic
 
@@ -509,7 +510,6 @@ Mains side:
 ## Open questions
 
 - **Device name collision:** the server room device is renamed to `serverroom-fan` in `serverroom-fan.yaml`, but the live unit still runs as `rack-fan`. **Flash the server room device before bringing this one online.**
-- **DS18B20 addresses and offsets:** to be filled in after the first boot.
 - **NF-F12 industrialPPC-24V-3000 at 0% duty:** does it stop? Not confirmed.
 - **Fan specs:** confirm current and noise against Noctua's own datasheet.
 - **9LG PWM input thresholds:** assumed identical to the 9RA.
