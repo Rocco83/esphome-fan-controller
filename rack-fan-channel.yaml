@@ -7,8 +7,6 @@
 #   pwm_strapping  "true" if pwm_pin is a strapping pin (held low at boot by
 #                  the 100k pull-down, which is what those pins want)
 #   tach_pin       GPIO reading this fan's tachometer (open collector, 10k pull-up on the board)
-#   tach_pullup    "true" to also use the internal pull-up, "false" for input-only
-#                  pins (GPIO34-39), which have none
 #   tach_strapping "true" if tach_pin is a strapping pin (held high by the tach
 #                  pull-up, which is its default level)
 
@@ -19,7 +17,13 @@ sensor:
       ignore_strapping_warning: ${tach_strapping}
       mode:
         input: true
-        pullup: ${tach_pullup}
+        # No internal pull-up on any tach: the 22k series resistor (PCB v2)
+        # with a ~45k internal pull-up only pulls the pin down to ~1.1 V, above
+        # the 0.8 V guaranteed low. PCB v2 has a 100k pull-up on the GPIO side
+        # instead (low ~0.6 V), which also holds an open tach line high, so a
+        # broken connection reads 0 RPM (stall alarm) instead of floating and
+        # counting 50 Hz mains hum (~1500 RPM). GPIO34-39 have none anyway.
+        pullup: false
     # hardware glitch filter at its maximum (12.8 us): also removes the
     # ~80 ns GPIO36/39 glitches of ESP32 erratum GPIO-3.11
     internal_filter: 13us

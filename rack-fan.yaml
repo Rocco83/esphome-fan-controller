@@ -152,25 +152,25 @@ packages:
   # message, then the line idles high) - accepted, see README-rack-fan.md.
   fan1: !include  # pin 26 / pin 25
     file: rack-fan-channel.yaml
-    vars: { n: "1", pwm_pin: GPIO1, pwm_strapping: "false", tach_pin: GPIO3, tach_pullup: "true", tach_strapping: "false" }
+    vars: { n: "1", pwm_pin: GPIO1, pwm_strapping: "false", tach_pin: GPIO3, tach_strapping: "false" }
   fan2: !include  # pin 18 / pin 22
     file: rack-fan-channel.yaml
-    vars: { n: "2", pwm_pin: GPIO12, pwm_strapping: "true", tach_pin: GPIO39, tach_pullup: "false", tach_strapping: "false" }
+    vars: { n: "2", pwm_pin: GPIO12, pwm_strapping: "true", tach_pin: GPIO39, tach_strapping: "false" }
   fan3: !include  # pin 16 / pin 21
     file: rack-fan-channel.yaml
-    vars: { n: "3", pwm_pin: GPIO4, pwm_strapping: "false", tach_pin: GPIO36, tach_pullup: "false", tach_strapping: "false" }
+    vars: { n: "3", pwm_pin: GPIO4, pwm_strapping: "false", tach_pin: GPIO36, tach_strapping: "false" }
   fan4: !include  # pin 15 / pin 20
     file: rack-fan-channel.yaml
-    vars: { n: "4", pwm_pin: GPIO2, pwm_strapping: "true", tach_pin: GPIO15, tach_pullup: "true", tach_strapping: "true" }
+    vars: { n: "4", pwm_pin: GPIO2, pwm_strapping: "true", tach_pin: GPIO15, tach_strapping: "true" }
   # PCB v1 (the board in use): FAN5 PWM on GPIO32, FAN6 PWM on GPIO33 (checked
   # 2026-11-20: with them swapped, slider 5 spun the fan on FAN6). The PCB v2
   # schematic swaps PWM5/PWM6 on U1 pins 5/6: swap the two pwm_pin for v2.
   fan5: !include  # pin 5 / pin 19
     file: rack-fan-channel.yaml
-    vars: { n: "5", pwm_pin: GPIO32, pwm_strapping: "false", tach_pin: GPIO14, tach_pullup: "true", tach_strapping: "false" }
+    vars: { n: "5", pwm_pin: GPIO32, pwm_strapping: "false", tach_pin: GPIO14, tach_strapping: "false" }
   fan6: !include  # pin 6 / pin 17
     file: rack-fan-channel.yaml
-    vars: { n: "6", pwm_pin: GPIO33, pwm_strapping: "false", tach_pin: GPIO35, tach_pullup: "false", tach_strapping: "false" }
+    vars: { n: "6", pwm_pin: GPIO33, pwm_strapping: "false", tach_pin: GPIO35, tach_strapping: "false" }
 
 
 #########################
