@@ -74,8 +74,13 @@ esphome:
             id(boot_count) += 1;
             global_preferences->sync();
             id(boot_count_sensor).publish_state(id(boot_count));
-            char msg[64];
-            snprintf(msg, sizeof(msg), "boot #%u (all fans 100%% until control starts)", (unsigned) id(boot_count));
+            const char *cause = id(failsafe_cause) == 1 ? " after low-memory restart"
+                              : id(failsafe_cause) == 2 ? " after no-network restart" : "";
+            id(failsafe_cause) = 0;
+            global_preferences->sync();
+            char msg[96];
+            snprintf(msg, sizeof(msg), "boot #%u%s (all fans 100%% until control starts)",
+                     (unsigned) id(boot_count), cause);
             ESP_LOGW("fan_start", "%s", msg);
             id(fan_start_reason).publish_state(msg);
     # report the DS18B20 probes once at start-up (same as the Scan button)
@@ -222,6 +227,17 @@ globals:
   - id: boot_count
     type: uint32_t
     restore_value: true
+    initial_value: "0"
+  # failsafe restart in progress: 0 none, 1 low memory, 2 no network (flash)
+  - id: failsafe_cause
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: low_mem_minutes
+    type: int
+    initial_value: "0"
+  - id: no_net_minutes
+    type: int
     initial_value: "0"
 
 script:
@@ -395,6 +411,28 @@ interval:
   - interval: 5s
     then:
       - script.execute: update_fans
+  # failsafe restarts: see "Failsafe restarts" near the end of the file
+  - interval: 60s
+    then:
+      - lambda: |-
+          const size_t free_heap = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+          const size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+          id(low_mem_minutes) = (free_heap < 20 * 1024 || block < 8 * 1024) ? id(low_mem_minutes) + 1 : 0;
+          id(no_net_minutes) = network::is_connected() ? 0 : id(no_net_minutes) + 1;
+          int cause = 0;
+          if (id(low_mem_minutes) >= 10) {
+            ESP_LOGE("failsafe", "low memory for 10 min (free %u, largest block %u): restarting",
+                     (unsigned) free_heap, (unsigned) block);
+            cause = 1;
+          } else if (id(no_net_minutes) >= 60) {
+            ESP_LOGE("failsafe", "no network for 60 min: restarting");
+            cause = 2;
+          }
+          if (cause) {
+            id(failsafe_cause) = cause;
+            global_preferences->sync();
+            App.safe_reboot();
+          }
 
 climate:
   - platform: pid
@@ -1168,6 +1206,15 @@ sensor:
   ########################################################
   # CONTROLLER DIAGNOSTICS
 
+  # memory, to see a slow leak coming (the failsafe restarts below 20 kB / 8 kB)
+  - platform: debug
+    free:
+      name: "${friendly_name} Heap Free"
+      entity_category: diagnostic
+    block:
+      name: "${friendly_name} Heap Largest Block"
+      entity_category: diagnostic
+
   - platform: template
     id: boot_count_sensor
     name: "${friendly_name} Boot Count"
@@ -1264,18 +1311,17 @@ switch:
     name: "${friendly_name} ESP32 Restart"
     id: automate_fan_restart
 
-# Restart every day at 12:30am.
-# I've had some memory issues lockup
-# the device after a couple weeks
-time:
-  - platform: homeassistant
-    on_time:
-      # Every morning at 12:30am
-      - seconds: 0
-        minutes: 30
-        hours: 0
-        then:
-          - switch.turn_on: automate_fan_restart
+# Failsafe restarts, instead of the original project's unconditional restart
+# every night at 00:30 ("memory issues lockup the device after a couple
+# weeks" - never seen on this board, and each restart runs all fans at 100%
+# for a few seconds). A hung main loop is already caught by the ESP-IDF task
+# watchdog. On top of that, restart only when something is actually wrong:
+#  - low memory: free heap < 20 kB or largest free block < 8 kB for 10 min
+#    (a leak or fragmentation, the likely cause of the original lockups)
+#  - no network for 60 min (Ethernet/stack stuck; fan control itself does
+#    not need the network, so this waits long)
+# The cause is kept in flash and shown after the restart in Fan Start
+# Reason ("boot #N after ... restart"), next to Reset Reason.
 
 # I was able to find good KP,KI,KD values manually, per the instructions,
 # but you can try pressing the autotune button from home assistant and copying the
