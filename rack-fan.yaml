@@ -64,6 +64,20 @@ esphome:
         - lambda: |-
             for (auto *pwm : {id(pwm_1), id(pwm_2), id(pwm_3), id(pwm_4), id(pwm_5), id(pwm_6)})
               pwm->set_level(1.0f);
+    # every boot runs all fans at 100% for a few seconds: count it and say so
+    # in Fan Start Reason, so a restart heard as "all fans starting" shows up
+    # in the HA history. The counter is written to flash at once (sync), not
+    # after flash_write_interval, so quick reboot loops are counted too.
+    - priority: -10
+      then:
+        - lambda: |-
+            id(boot_count) += 1;
+            global_preferences->sync();
+            id(boot_count_sensor).publish_state(id(boot_count));
+            char msg[64];
+            snprintf(msg, sizeof(msg), "boot #%u (all fans 100%% until control starts)", (unsigned) id(boot_count));
+            ESP_LOGW("fan_start", "%s", msg);
+            id(fan_start_reason).publish_state(msg);
     # report the DS18B20 probes once at start-up (same as the Scan button)
     - priority: -100
       then:
@@ -200,6 +214,15 @@ globals:
   - id: emergency_active
     type: bool
     initial_value: "false"
+  # true from boot: on_boot runs every fan at 100% until update_fans takes over
+  - id: fans_were_running
+    type: bool
+    initial_value: "true"
+  # restarts since the counter was added, kept in flash
+  - id: boot_count
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
 
 script:
   - id: fan_test_timeout
@@ -333,6 +356,7 @@ script:
           sensor::Sensor *rpm[6] = {id(rpm_1), id(rpm_2), id(rpm_3), id(rpm_4), id(rpm_5), id(rpm_6)};
           number::Number *test_duty[6] = {id(test_duty_1), id(test_duty_2), id(test_duty_3),
                                           id(test_duty_4), id(test_duty_5), id(test_duty_6)};
+          bool running = false;
           for (int i = 0; i < 6; i++) {
             // fan 1 (i = 0) gets the full gradient, fan 6 none
             float d = demand * (1.0f - gradient * (5 - i) / 5.0f);
@@ -342,7 +366,29 @@ script:
             if (test) d = test_duty[i]->state / 100.0f;
             pwm[i]->set_level(d);
             duty[i]->publish_state(d * 100.0f);
+            running |= d > 0.0f;
           }
+
+          // Fan Start Reason: on every change from all fans stopped to any fan
+          // running, record why (on_boot records the boot itself).
+          if (running && !id(fans_were_running)) {
+            char why[96];
+            if (test)
+              snprintf(why, sizeof(why), "test mode");
+            else if (id(manual_fan_control).state)
+              snprintf(why, sizeof(why), "manual %.0f%%", demand * 100.0f);
+            else if (emergency && std::isnan(hot))
+              snprintf(why, sizeof(why), "emergency: no hot zone reading");
+            else if (emergency)
+              snprintf(why, sizeof(why), "emergency: hot zone %.1f >= %.1f", hot, id(emergency_temp).state);
+            else
+              snprintf(why, sizeof(why), "PID: hot zone %.1f, demand %.0f%%", hot, demand * 100.0f);
+            char msg[128];
+            snprintf(msg, sizeof(msg), "%s (uptime %us)", why, (unsigned) (millis() / 1000));
+            ESP_LOGW("fan_start", "fans starting: %s", msg);
+            id(fan_start_reason).publish_state(msg);
+          }
+          id(fans_were_running) = running;
 
 # re-evaluate when probes, caps or the override change, not only on PID updates
 interval:
@@ -692,6 +738,15 @@ number:
       - script.execute: update_fans
 
 text_sensor:
+  # Why the fans last started from all stopped: boot, test, manual, emergency
+  # (with the cause) or PID. Kept by the HA history, to explain fans heard
+  # starting at random times.
+  - platform: template
+    id: fan_start_reason
+    name: "${friendly_name} Fan Start Reason"
+    icon: mdi:fan-alert
+    entity_category: diagnostic
+
   # why the last reboot happened (power-on, watchdog, brownout, software...)
   - platform: debug
     reset_reason:
@@ -812,7 +867,8 @@ sensor:
     one_wire_id: probes
     address: ${addr_temp1_rear_high}
     id: temp_rear_high
-    name: "${friendly_name} TEMP1 Rear High"
+    name: "${friendly_name} TEMP1 Rear High (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -835,7 +891,8 @@ sensor:
     one_wire_id: probes_b
     address: ${addr_temp2_rear_mid}
     id: temp_rear_mid
-    name: "${friendly_name} TEMP2 Rear Mid"
+    name: "${friendly_name} TEMP2 Rear Mid (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -855,7 +912,8 @@ sensor:
     one_wire_id: probes
     address: ${addr_temp3_rear_low}
     id: temp_rear_low
-    name: "${friendly_name} TEMP3 Rear Low"
+    name: "${friendly_name} TEMP3 Rear Low (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -875,7 +933,8 @@ sensor:
     one_wire_id: probes_b
     address: ${addr_temp4_front_high}
     id: temp_front_high
-    name: "${friendly_name} TEMP4 Front High"
+    name: "${friendly_name} TEMP4 Front High (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -895,7 +954,8 @@ sensor:
     one_wire_id: probes
     address: ${addr_temp5_front_low}
     id: temp_front_low
-    name: "${friendly_name} TEMP5 Front Low"
+    name: "${friendly_name} TEMP5 Front Low (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -915,7 +975,8 @@ sensor:
     one_wire_id: probes_b
     address: ${addr_temp6_outlet}
     id: temp_outlet
-    name: "${friendly_name} TEMP6 Outlet"
+    name: "${friendly_name} TEMP6 Outlet (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -935,7 +996,8 @@ sensor:
     one_wire_id: probes
     address: ${addr_temp7_inlet}
     id: temp_inlet
-    name: "${friendly_name} TEMP7 Inlet"
+    name: "${friendly_name} TEMP7 Inlet (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -955,7 +1017,8 @@ sensor:
     one_wire_id: probes_b
     address: ${addr_temp8_other_room}
     id: temp_other_room
-    name: "${friendly_name} TEMP8 Other Room"
+    name: "${friendly_name} TEMP8 Other Room (control)"
+    internal: true
     update_interval: 5s
     accuracy_decimals: 2
     filters:
@@ -977,7 +1040,8 @@ sensor:
   # What the PID regulates: the hottest of Rear High, Rear Mid and Front High
   - platform: template
     id: temp_control
-    name: "${friendly_name} Temperature Hot Zone"
+    name: "${friendly_name} Temperature Hot Zone (control)"
+    internal: true
     unit_of_measurement: "°C"
     device_class: temperature
     accuracy_decimals: 2
@@ -988,13 +1052,77 @@ sensor:
         if (!std::isnan(t) && (std::isnan(hot) || t > hot)) hot = t;
       return hot;
 
+  # What Home Assistant gets: a copy of each control reading rounded to 0.1 °C.
+  # The control sensors above stay at full resolution and internal: rounding
+  # them would put 0.1 °C steps into the PID and the deltas. The rounding is
+  # for the HA recorder: a full-resolution float changes on nearly every read
+  # (a new database row every 5 s), the rounded one mostly repeats. HA still
+  # shows tails like 21.3000001907349 (0.1 has no exact float32): cosmetic.
+  # Same names as before, so the HA entities and their history are kept.
+  - platform: copy
+    source_id: temp_rear_high
+    name: "${friendly_name} TEMP1 Rear High"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_rear_mid
+    name: "${friendly_name} TEMP2 Rear Mid"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_rear_low
+    name: "${friendly_name} TEMP3 Rear Low"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_front_high
+    name: "${friendly_name} TEMP4 Front High"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_front_low
+    name: "${friendly_name} TEMP5 Front Low"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_outlet
+    name: "${friendly_name} TEMP6 Outlet"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_inlet
+    name: "${friendly_name} TEMP7 Inlet"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_other_room
+    name: "${friendly_name} TEMP8 Other Room"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+  - platform: copy
+    source_id: temp_control
+    name: "${friendly_name} Temperature Hot Zone"
+    accuracy_decimals: 1
+    filters:
+      - round: 1
+
   # Heat picked up by the air crossing the rack. Small = air already
   # exchanged faster than the rack heats it, more speed buys little.
   - platform: template
     name: "${friendly_name} Delta Outlet-Inlet"
     unit_of_measurement: "°C"
     device_class: temperature
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     update_interval: 5s
     lambda: return id(temp_outlet).state - id(temp_inlet).state;
 
@@ -1004,7 +1132,9 @@ sensor:
     name: "${friendly_name} Delta Hot Zone-Outlet"
     unit_of_measurement: "°C"
     device_class: temperature
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     update_interval: 5s
     lambda: return id(temp_control).state - id(temp_outlet).state;
 
@@ -1013,7 +1143,9 @@ sensor:
     name: "${friendly_name} Delta High-Low"
     unit_of_measurement: "°C"
     device_class: temperature
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     update_interval: 5s
     lambda: |-
       const float fl = id(temp_front_low).state, rl = id(temp_rear_low).state;
@@ -1027,7 +1159,9 @@ sensor:
     name: "${friendly_name} Delta Inlet-Other Room"
     unit_of_measurement: "°C"
     device_class: temperature
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     update_interval: 5s
     lambda: return id(temp_inlet).state - id(temp_other_room).state;
 
@@ -1035,10 +1169,20 @@ sensor:
   # CONTROLLER DIAGNOSTICS
 
   - platform: template
+    id: boot_count_sensor
+    name: "${friendly_name} Boot Count"
+    icon: mdi:restart
+    accuracy_decimals: 0
+    state_class: total_increasing
+    entity_category: diagnostic
+
+  - platform: template
     id: useful_cap_sensor
     name: "${friendly_name} Usefulness Cap"
     unit_of_measurement: "%"
     accuracy_decimals: 0
+    filters:
+      - round: 0
     entity_category: diagnostic
 
   - platform: template
@@ -1046,39 +1190,51 @@ sensor:
     name: "${friendly_name} Gradient Applied"
     unit_of_measurement: "%"
     accuracy_decimals: 0
+    filters:
+      - round: 0
     entity_category: diagnostic
 
   - platform: template
     name: "${friendly_name} p term"
     id: p_term
     unit_of_measurement: "%"
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     entity_category: diagnostic
 
   - platform: template
     name: "${friendly_name} i term"
     id: i_term
     unit_of_measurement: "%"
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     entity_category: diagnostic
 
   - platform: template
     name: "${friendly_name} d term"
     id: d_term
     unit_of_measurement: "%"
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
     entity_category: diagnostic
 
   - platform: template
     name: "${friendly_name} output value"
     unit_of_measurement: "%"
     id: o_term
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
 
   - platform: template
     name: "${friendly_name} error value"
     id: e_term
-    accuracy_decimals: 2
+    accuracy_decimals: 1
+    filters:
+      - round: 1
 
   - platform: template
     name: "${friendly_name} is in deadband"
