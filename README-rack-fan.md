@@ -510,7 +510,6 @@ Mains side:
 
 ## Open questions
 
-- **Device name collision:** the server room device is renamed to `serverroom-fan` in `serverroom-fan.yaml`, but the live unit still runs as `rack-fan`. **Flash the server room device before bringing this one online.**
 - **NF-F12 industrialPPC-24V-3000 at 0% duty:** does it stop? Not confirmed.
 - **Fan specs:** confirm current and noise against Noctua's own datasheet.
 - **9LG PWM input thresholds:** assumed identical to the 9RA.

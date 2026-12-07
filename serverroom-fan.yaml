@@ -185,7 +185,7 @@ sensor:
             id: uptime_human
             # Custom C++ code to generate the result
             state: !lambda |-
-              int seconds = round(id(uptime_sensor).raw_state);
+              int seconds = round(x);
               int days = seconds / (24 * 3600);
               seconds = seconds % (24 * 3600);
               int hours = seconds / 3600;
@@ -468,10 +468,10 @@ interval:
   - interval: 60s
     then:
       - lambda: |-
-          // Log current IP address
-          if (WiFi.isConnected()) {
-            auto ip = WiFi.localIP().toString();
-            ESP_LOGD("ip_logger", "Current IP: %s", ip.c_str());
+          // Log the network state (the IP is in the "IP Address" sensor; the
+          // Arduino WiFi API used here before is no longer available)
+          if (network::is_connected()) {
+            ESP_LOGD("ip_logger", "network connected");
           } else {
             ESP_LOGW("ip_logger", "WiFi not connected");
           }
