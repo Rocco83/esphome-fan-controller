@@ -166,7 +166,18 @@ text_sensor:
     icon: mdi:information
     hide_timestamp: true
 
+# heap diagnostics, checked daily for a slow leak (same sensors as rack-fan)
+debug:
+  update_interval: 60s
+
 sensor:
+  - platform: debug
+    free:
+      name: "${friendly_name} Heap Free"
+      entity_category: diagnostic
+    block:
+      name: "${friendly_name} Heap Largest Block"
+      entity_category: diagnostic
 
   # Send WiFi signal strength & uptime to HA
   - platform: wifi_signal
