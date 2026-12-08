@@ -148,6 +148,10 @@ number:
       lambda: id(console_thermostat).set_ki_multiplier( x );
 
 text_sensor:
+  # why the last restart happened (power-on, watchdog, brownout, OTA, ...)
+  - platform: debug
+    reset_reason:
+      name: "${friendly_name} Reset Reason"
 
   # Send IP Address
   - platform: wifi_info
