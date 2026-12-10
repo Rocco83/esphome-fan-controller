@@ -30,6 +30,8 @@ logger:
 
 # default HA integration, OTA updater and backup http web portal
 api:
+  # fan control is standalone: don't reboot when Home Assistant is away
+  reboot_timeout: 0s
   # password: !secret device_password
   #encryption:
   #  key: "YOUR_ENCRYPTION_KEY"
