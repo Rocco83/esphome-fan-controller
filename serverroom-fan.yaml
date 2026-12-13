@@ -242,6 +242,7 @@ sensor:
     unit_of_measurement: 'RPM'
     id: fan_speed_2
     name: $friendly_name Fan Speed 2
+    update_interval: 5s
     accuracy_decimals: 0
     filters:
       - multiply: 0.5  # Depending on how many pulses the fan sends per round - should be 0.5 or 1 - try...
@@ -296,6 +297,9 @@ sensor:
          - exponential_moving_average:
              alpha: 0.1
              send_every: 1
+         # the driver publishes nothing when a read fails: after 60 s
+         # without readings publish NaN, so proxy_output runs the fans at 100%
+         - timeout: 60s
     humidity:
       id: automate_fan_humidity
       name: "Humidity"
@@ -380,6 +384,10 @@ output:
         float write_val =
           (id(manual_fan_control).state) ?
             id(manual_fan_control).speed / 100.0 : state*1.0;
+        // no temperature (sensor failed or not read yet): the PID outputs 0,
+        // run the fans at 100% instead (same rule as rack-fan)
+        if (!id(manual_fan_control).state && std::isnan(id(automate_fan_temperature).state))
+          write_val = 1.0;
         id(automate_set_fan_speed).set_level(write_val);
         id(fan_speed_pwm_voltage).publish_state(write_val*100.0);
 
@@ -457,20 +465,6 @@ switch:
     name: "${friendly_name} ESP32 Restart"
     id: automate_fan_restart
 
-# Restart every day at 12:30am.
-# I've had some memory issues lockup
-# the device after a couple weeks
-time:
-  - platform: homeassistant
-    on_time:
-      # Every morning at 12:30am
-      - seconds: 0
-        minutes: 30
-        hours: 0
-        then:
-          - switch.turn_on: automate_fan_restart
-
-
 # I was able to find good KP,KI,KD values manually, per the instructions,
 # but you can try pressing the autotune button from home assistant and copying the
 # values it produces.
@@ -481,7 +475,34 @@ button:
   on_press:
     - climate.pid.autotune: console_thermostat
 
+globals:
+  - id: low_mem_minutes
+    type: int
+    initial_value: "0"
+  - id: no_net_minutes
+    type: int
+    initial_value: "0"
+
+# Failsafe restarts instead of the nightly 00:30 restart (each restart was a
+# few seconds of fan noise): restart only on low memory (free < 20 kB or
+# largest block < 8 kB for 10 min) or no WiFi for 60 min. Reset Reason
+# shows the restart.
 interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          const size_t free_heap = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+          const size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+          id(low_mem_minutes) = (free_heap < 20 * 1024 || block < 8 * 1024) ? id(low_mem_minutes) + 1 : 0;
+          id(no_net_minutes) = network::is_connected() ? 0 : id(no_net_minutes) + 1;
+          if (id(low_mem_minutes) >= 10) {
+            ESP_LOGE("failsafe", "low memory for 10 min (free %u, largest block %u): restarting",
+                     (unsigned) free_heap, (unsigned) block);
+            App.safe_reboot();
+          } else if (id(no_net_minutes) >= 60) {
+            ESP_LOGE("failsafe", "no network for 60 min: restarting");
+            App.safe_reboot();
+          }
   - interval: 60s
     then:
       - lambda: |-
